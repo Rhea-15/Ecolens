@@ -13,7 +13,16 @@ export type ScanResult = {
   safety_warnings: string[]
 }
 
-export type ScanResponse = { result: ScanResult; provider: string; model: string }
+export type ScanResponse = { result: ScanResult; provider: string; model: string; scan_id?: number }
+
+export type ActivityItem = {
+  id: number
+  item: string
+  action: string
+  date: string
+  status: "Incomplete" | "Confirmed"
+  scan_id?: number | null
+}
 
 export type Facility = {
   name: string
@@ -28,4 +37,5 @@ export type Facility = {
   verified_source: string
   verified_on: string
   source_url: string
+  distance_km?: number
 }

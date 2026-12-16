@@ -3,6 +3,9 @@ dist/
 build/
 .cache/
 .env*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
 .vite/
 vite.config.*.timestamp-*
 *.tsbuildinfo
@@ -22,6 +25,9 @@ logs/
 backend/data/
 backend/.env
 backend/.venv/
+backend/ecolens.db
+*.db
+*.sqlite3
 __pycache__/
 *.DS_Store
 __MACOSX/

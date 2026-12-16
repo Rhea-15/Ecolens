@@ -4,29 +4,32 @@
 
 EcoLens helps people decide what to do with old electronics. Snap a photo, and a Gemma 4 model identifies the item, flags visible damage, and recommends whether to reuse, repair, or recycle it. Deterministic safety guardrails make sure the AI can never talk someone into reusing a dangerous device.
 
-> Built for the **Gemma 4 hackathon** ("Best use of Gemma 4").
+<p align="center"> <img src="frontend/src/assets/hero_section.png" alt="EcoLens AI Scanner identifying a damaged device with Gemma 4" width="850" /> </p>
+
 ---
 
 ## Table of contents
 
-- [Features](#features)
-- [How Gemma 4 is used](#how-gemma-4-is-used)
-- [Architecture](#architecture)
-- [Tech stack](#tech-stack)
-- [Project structure](#project-structure)
-- [Getting started](#getting-started)
-- [Configuration](#configuration)
-- [API reference](#api-reference)
-- [Safety guardrails](#safety-guardrails)
-- [Disposal data](#disposal-data)
-- [Testing](#testing)
-- [Evaluation on ETID](#evaluation-on-etid)
-- [Troubleshooting](#troubleshooting)
-- [Design decisions](#design-decisions)
-- [Limitations](#limitations)
-- [Roadmap](#roadmap)
-- [Contributing](#contributing)
-- [Acknowledgements](#acknowledgements)
+* [Features](#features)
+* [Screenshots](#screenshots)
+* [How Gemma 4 is used](#how-gemma-4-is-used)
+* [Architecture](#architecture)
+* [Tech stack](#tech-stack)
+* [Project structure](#project-structure)
+* [Getting started](#getting-started)
+* [Deployment (Docker, Render & Vercel)](#deployment-docker-render--vercel)
+* [Configuration](#configuration)
+* [API reference](#api-reference)
+* [Safety guardrails](#safety-guardrails)
+* [Disposal data](#disposal-data)
+* [Testing](#testing)
+* [Evaluation on ETID](#evaluation-on-etid)
+* [Troubleshooting](#troubleshooting)
+* [Design decisions](#design-decisions)
+* [Limitations](#limitations)
+* [Roadmap](#roadmap)
+* [Contributing](#contributing)
+* [Acknowledgements](#acknowledgements)
 
 ---
 
@@ -37,8 +40,18 @@ EcoLens helps people decide what to do with old electronics. Snap a photo, and a
 | **Overview** | Dashboard with live AI status and a summary of your confirmed actions | No |
 | **AI Scanner** | Upload or capture a photo; Gemma 4 returns item name, category, condition, damage clues, confidence, and a recommended handover | **Yes** |
 | **Reuse & Repair** | Guidance for reuse, repair, or recycling, with deterministic safety overrides. Mark an item as reused, repaired, or recycled | No |
-| **Disposal Finder** | Search verified e-waste collection points and recyclers in India by location and item category. Each entry cites its source and verification date | No (rule-based) |
+| **Disposal Finder** | Search verified e-waste collection points and recyclers in India by location (or live browser GPS via **Use my location** + Nominatim), nearby MMR suburb matching, and item category, sorted nearest-first. Each entry cites its source and verification date | No (rule-based) |
 | **My Impact** | Local ledger of confirmed actions, a personal goal tracker, and filterable history | No |
+
+## Screenshots
+
+| AI Scanner & Safety Guardrail | Reuse & Repair Guidance |
+| :---: | :---: |
+| <img src="frontend/src/assets/scanner%20output.png" alt="AI Scanner result flagging visible damage and triggering safety warnings" width="420" /> | <img src="frontend/src/assets/repair-reuse-recycle.png" alt="Reuse and Repair screen showing deterministic safety override" width="420" /> |
+| **Disposal Finder (India)** | **My Impact Ledger** |
+| <img src="frontend/src/assets/location.png" alt="Verified e-waste collection points and recyclers in India" width="420" /> | <img src="frontend/src/assets/impact%20stats.png" alt="Local impact ledger, goal tracker, and action history" width="420" /> |
+| **Overview** | **AI Scanner Upload** |
+| <img src="frontend/src/assets/pg1.png" alt="EcoLens Overview dashboard" width="420" /> | <img src="frontend/src/assets/ai%20scanner.png" alt="AI Scanner upload screen" width="420" /> |
 
 ## How Gemma 4 is used
 
@@ -65,8 +78,8 @@ Gemma 4 is deliberately **not** used for disposal facility lookup or safety deci
 
 ```mermaid
 flowchart LR
-    U[User] --> F[React + Vite frontend]
-    F -- "POST /api/scan (image)" --> B[FastAPI backend]
+    U[User] --> F["React + Vite frontend (Vercel / Nginx)"]
+    F -- "POST /api/scan (image)" --> B["FastAPI backend (Render / Docker)"]
     B --> V[Validate type and size]
     V --> P[Build prompt + ETID label hints]
     P --> G{GEMMA_PROVIDER}
@@ -76,29 +89,41 @@ flowchart LR
     H --> J
     J --> S[Pydantic validation]
     S --> R[Safety guardrails]
+    R --> DB[(PostgreSQL / SQLite: scanned_devices & activities)]
     R --> F
-    F -- "POST /api/facilities/search" --> D[Rule-based facility search]
-    F --> L[(localStorage impact ledger)]
+    F -- "Use my location (GPS)" --> N[OpenStreetMap Nominatim]
+    N -- "Detected city / suburb" --> F
+    F -- "POST /api/facilities/search (location, category, lat, lon)" --> D["MMR alias match + Haversine distance sort (facilities.json)"]
+    D --> F
+    F -- "GET / POST / DELETE /api/impact" --> B
+    B --> DB
 ```
 
 ## Tech stack
 
-**Backend:** Python, FastAPI, Uvicorn, Pydantic v2 / pydantic-settings, httpx, Pillow, `google-genai`, pytest
+**Backend:** Python, FastAPI, Uvicorn, Pydantic v2 / pydantic-settings, SQLAlchemy 2, `psycopg` v3, httpx, Pillow, `google-genai`, pytest
+
+**Database:** PostgreSQL (Docker & Render) with SQLite local fallback (`DATABASE_URL`)
 
 **Frontend:** React 19, Vite, Tailwind CSS v4, lucide-react
 
 **Model:** Google Gemma 4 (local through Ollama, or hosted through the Gemini API)
 
+**Geolocation:** Browser Geolocation API + OpenStreetMap Nominatim reverse geocoding
+
+**Deployment:** Docker Compose (Nginx + Python), Render (backend), Vercel (frontend)
+
 **Dataset (evaluation):** E-Tadweer Image Dataset (ETID)
 
 ## Project structure
 
-```
+```text
 .
 ├── backend/
 │   ├── app/
 │   │   ├── main.py             # FastAPI app and routes
 │   │   ├── config.py           # Settings (env-driven) and JSON loaders
+│   │   ├── db.py               # SQLAlchemy models (scanned_devices, activities)
 │   │   ├── gemma_client.py     # Provider-agnostic Gemma 4 vision call and health check
 │   │   ├── prompts.py          # System prompt, user prompt, JSON extraction
 │   │   ├── schemas.py          # Pydantic models and validators
@@ -111,14 +136,23 @@ flowchart LR
 │   │   └── evaluate_etid.py    # Run Gemma 4 on the split and report metrics
 │   ├── tests/
 │   ├── .env.example            # Template for backend/.env (no secrets)
+│   ├── Dockerfile              # FastAPI container image
+│   ├── .dockerignore
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx             # Pages: Overview, Scanner, Repair, Finder, Impact
 │   │   ├── lib/api.ts          # Backend client
 │   │   └── lib/types.ts        # Shared TypeScript types
+│   ├── .env.example            # Template for frontend/.env (VITE_API_BASE_URL)
+│   ├── Dockerfile              # Multi-stage Vite + Nginx container image
+│   ├── .dockerignore
+│   ├── nginx.conf              # SPA routing config for Nginx
+│   ├── vercel.json             # Vercel Vite build & SPA rewrites
 │   ├── index.html
 │   └── package.json
+├── docker-compose.yml          # Self-hosted frontend + backend stack
+├── render.yaml                 # Render Blueprint for FastAPI backend
 ├── .gitignore                  # Ignores backend/.env, backend/data/, virtualenvs
 ├── vite.config.ts
 └── .mise.toml                  # Node 22, pnpm
@@ -128,9 +162,9 @@ flowchart LR
 
 ### Prerequisites
 
-- Python 3.10+
-- Node.js 22 and pnpm (`.mise.toml` pins the versions)
-- **One** of: [Ollama](https://ollama.com) installed locally, **or** a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
+* Python 3.10+
+* Node.js 22 and pnpm (`.mise.toml` pins the versions)
+* **One** of: [Ollama](https://ollama.com) installed locally, **or** a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
 
 ### 1. Clone
 
@@ -209,6 +243,42 @@ VITE_API_BASE_URL=http://localhost:8000
 3. Review the result, then continue to **Reuse & Repair** and mark an action.
 4. Check **My Impact** to see it recorded.
 
+## Deployment (Docker, Render & Vercel)
+
+### Option 1: Docker Compose (self-hosting / local stack)
+
+Validate and start all three containers (PostgreSQL 16 on port `5432`, FastAPI backend on port `8000`, Nginx-served Vite frontend on port `3000`):
+
+```bash
+docker compose config --quiet
+docker compose up --build -d
+```
+
+* **Frontend:** <http://localhost:3000>
+* **Backend API & health:** <http://localhost:8000/api/health>
+* **PostgreSQL:** `postgres:16-alpine` with persistent `postgres_data` volume (`DATABASE_URL=postgresql+psycopg://ecolens:ecolens@db:5432/ecolens`)
+* **Host Ollama:** `docker-compose.yml` configures `OLLAMA_BASE_URL=http://host.docker.internal:11434` so the containerized backend can reach Ollama running on your host machine.
+
+To stop the stack:
+
+```bash
+docker compose down
+```
+
+### Option 2: Cloud hosting (Render + Vercel)
+
+1. **Backend on Render** (`render.yaml`):
+   * Create a new **Blueprint** in Render pointing to this repository (`rootDir: backend`). It provisions both the `ecolens-api` web service and the `ecolens-db` PostgreSQL database (wiring `DATABASE_URL` automatically).
+   * Set the secret environment variables in the Render dashboard:
+     * `GEMMA_API_KEY`: your Google AI Studio API key (`GEMMA_PROVIDER=gemini_api` is preconfigured)
+     * `CORS_ORIGINS`: your deployed Vercel origin (e.g. `https://your-app.vercel.app`)
+   * Verify `https://<your-render-service>.onrender.com/api/health` returns `"status": "ok"`.
+
+2. **Frontend on Vercel** (`frontend/vercel.json`):
+   * Import the repository in Vercel with **Root Directory** set to `frontend`.
+   * Add `VITE_API_BASE_URL=https://<your-render-service>.onrender.com` in **Project Settings → Environment Variables**.
+   * Deploy and verify **AI Scanner** and **Disposal Finder** on your Vercel URL.
+
 ## Configuration
 
 All backend settings are environment variables, read from `backend/.env`. The file is read only at startup, so restart the server after every change.
@@ -220,8 +290,9 @@ All backend settings are environment variables, read from `backend/.env`. The fi
 | `OLLAMA_MODEL` | `gemma4:e2b` | Ollama model name, exactly as shown by `ollama list` |
 | `GEMMA_API_KEY` | *(empty)* | Required when `GEMMA_PROVIDER=gemini_api`. Keep it only in `.env` |
 | `GEMMA_API_MODEL` | `gemma-4-26b-a4b-it` | Hosted model name |
-| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed origins |
+| `CORS_ORIGINS` | `http://localhost:5173,http://localhost:5174` | Comma-separated allowed origins |
 | `MAX_UPLOAD_MB` | `10` | Maximum upload size |
+| `DATABASE_URL` | `sqlite:///./ecolens.db` | SQLAlchemy connection string (`postgresql+psycopg://...` in Docker/Render) |
 
 Frontend: `VITE_API_BASE_URL` (default `http://localhost:8000`).
 
@@ -230,6 +301,7 @@ Frontend: `VITE_API_BASE_URL` (default `http://localhost:8000`).
 ## API reference
 
 ### `GET /api/health`
+
 Returns service status, whether the active model is ready, and a human-readable reason.
 
 ```json
@@ -244,6 +316,7 @@ Returns service status, whether the active model is ready, and a human-readable 
 When the model is not ready, `ai_status` is `"unavailable"` and `detail` says why, for example that Ollama is not running or the model is not installed.
 
 ### `POST /api/scan`
+
 `multipart/form-data` with a `file` field (JPEG, PNG, or WebP).
 
 ```bash
@@ -267,9 +340,12 @@ Example response (illustrative):
     "safety_warnings": []
   },
   "provider": "ollama",
-  "model": "gemma4:e2b"
+  "model": "gemma4:e2b",
+  "scan_id": 1
 }
 ```
+
+Persists the uploaded photo bytes and scan result to `scanned_devices` and returns `scan_id`. Use `GET /api/scans` to list recent scans and `GET /api/scans/{scan_id}/image` to retrieve the stored image.
 
 | Status | Meaning |
 | --- | --- |
@@ -280,13 +356,14 @@ Example response (illustrative):
 ### `POST /api/facilities/search`
 
 ```json
-{ "location": "Mumbai", "category": "All items" }
+{ "location": "Andheri", "category": "All items", "lat": 19.1159, "lon": 72.8542 }
 ```
 
-Returns `{ "results": [ ...facilities ] }`. `location` matches a facility's name, address, city, or state. A specific `category` only returns facilities that list that item in `accepts`. See [Disposal data](#disposal-data).
+`lat` and `lon` are optional. Returns `{ "results": [ ...facilities ] }`. `location` matches a facility's name, address, city, or state and expands nearby MMR/Maharashtra localities (e.g. `Andheri`, `Kurla`, `Ghatkopar`, `Vashi`, `Thane`). When coordinates are provided (or resolved for a typed locality), results include `distance_km` and are sorted nearest-first. Facilities with an empty `accepts` list (`[]`) are ranked after explicit category matches and marked to confirm accepted items by phone. See [Disposal data](#disposal-data).
 
-### `POST /api/impact/log`
-Validates and echoes an action entry (`Reused`, `Repaired`, or `Recycled`). The current frontend stores the ledger locally in the browser.
+### `GET /api/impact`, `POST /api/impact/log`, `DELETE /api/impact`
+
+Manages the user's impact ledger (`Scanned`, `Reused`, `Repaired`, `Recycled`) in the `activities` table (with `localStorage` used as an offline fallback in the frontend). `GET /api/impact` lists entries newest-first, `POST /api/impact/log` records a new entry, and `DELETE /api/impact` clears the ledger.
 
 ## Safety guardrails
 
@@ -296,20 +373,21 @@ AI output is treated as a suggestion, not a verdict. After every scan, `apply_gu
 
 If any match, EcoLens:
 
-- sets `condition` to `unsafe`
-- forces `recommended_handover` to `recycle` and restricts handover links to recycling
-- appends a fixed, human-written safety warning
+* sets `condition` to `unsafe`
+* forces `recommended_handover` to `recycle` and restricts handover links to recycling
+* appends a fixed, human-written safety warning
 
 An `unsafe` condition can never be downgraded by the model, so a hallucinated "this swollen battery is fine to reuse" cannot reach the user.
 
 ## Disposal data
 
-`backend/app/facilities.json` is the single source of truth for the Disposal Finder. It currently covers India, with entries in Navi Mumbai, Mumbai, Bhiwandi, and Pune, taken from official and company EPR pages. Each entry records:
+`backend/app/facilities.json` is the single source of truth for the Disposal Finder. It currently contains 10 verified Maharashtra entries across Mumbai (Andheri East, Charkop/Kandivali West, Ghatkopar/Kurla), Navi Mumbai (Vashi, TTC Industrial Area/Pawane), Bhiwandi, Vasai East, and Pune, taken from MPCB registries and official company EPR pages. Each entry records:
 
-- `source_url` and `verified_source`: where the information came from
-- `verified_on`: when it was checked
-- `accepts`: the items the facility takes. **This is empty for every entry right now**, because the sources don't list accepted items. Entries with no listed items show "Accepted items: confirm by phone" and appear only under "All items".
-- `consumer_access`: `open`, `confirm`, or `brand_customers_only`
+* `lat` and `lon`: suburb/PIN-level coordinates used for nearest-first Haversine distance sorting
+* `source_url` and `verified_source`: where the information came from
+* `verified_on`: when it was checked
+* `accepts`: the items the facility takes. **This is empty for every entry right now**, because the sources don't list accepted items. Entries with no listed items show "Accepted items: confirm by phone" and are still returned as candidates under category filters (ranked after any explicit matches).
+* `consumer_access`: `open`, `confirm`, or `brand_customers_only`
 
 Facilities should be confirmed by phone before they are shown to users, and `accepts` should be filled in once confirmed. Only a verified address should appear in the file. Do not guess missing details.
 
@@ -352,10 +430,10 @@ python scripts/evaluate_etid.py --data data/etid_eval --out etid_results.json
 
 The script prints a summary and writes full results to `etid_results.json`:
 
-- `label_accuracy`: predicted `dataset_label` vs. the ground-truth class
-- `category_accuracy`: predicted `category` vs. the mapped EcoLens category
-- `json_parse_failures`: replies that could not be parsed as JSON
-- per-class accuracy and a confusion matrix
+* `label_accuracy`: predicted `dataset_label` vs. the ground-truth class
+* `category_accuracy`: predicted `category` vs. the mapped EcoLens category
+* `json_parse_failures`: replies that could not be parsed as JSON
+* per-class accuracy and a confusion matrix
 
 Don't tune the prompt on the images you report on. If you change the prompt, report results on the same split and say so.
 
@@ -365,7 +443,7 @@ Don't tune the prompt on the images you report on. If you change the prompt, rep
 
 | Model | Provider | Images | Label acc. | Category acc. | Parse failures |
 | --- | --- | --- | --- | --- | --- |
-| _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
 
 ## Troubleshooting
 
@@ -381,29 +459,29 @@ Don't tune the prompt on the images you report on. If you change the prompt, rep
 
 ## Design decisions
 
-- **AI where it helps, rules where it matters.** Perception is probabilistic, so Gemma 4 handles it. Safety and disposal are deterministic and auditable.
-- **Provider abstraction, one provider at a time.** One function supports local and hosted Gemma 4. Choosing one provider explicitly makes it clear which model produced each result. Automatic failover is possible but is not implemented.
-- **Defensive structured output.** The schema is in the prompt, JSON is extracted tolerantly, and Pydantic validators coerce `null` values models tend to emit.
-- **Low temperature (0.1)** for consistent, schema-faithful answers.
-- **Sourced facility data.** Each facility records its source URL and verification date. Uncertain details (accepted items, public access) are flagged to confirm before visiting rather than guessed.
-- **Honest uncertainty.** The model is asked for a `confidence` score and an `uncertainty_note` instead of forcing a confident answer on unclear images.
-- **Readable errors.** Model and provider failures return a 502 with a message that says what to fix, instead of an unhandled server error.
+* **AI where it helps, rules where it matters.** Perception is probabilistic, so Gemma 4 handles it. Safety and disposal are deterministic and auditable.
+* **Provider abstraction, one provider at a time.** One function supports local and hosted Gemma 4. Choosing one provider explicitly makes it clear which model produced each result. Automatic failover is possible but is not implemented.
+* **Defensive structured output.** The schema is in the prompt, JSON is extracted tolerantly, and Pydantic validators coerce `null` values models tend to emit.
+* **Low temperature (0.1)** for consistent, schema-faithful answers.
+* **Sourced facility data.** Each facility records its source URL and verification date. Uncertain details (accepted items, public access) are flagged to confirm before visiting rather than guessed.
+* **Honest uncertainty.** The model is asked for a `confidence` score and an `uncertainty_note` instead of forcing a confident answer on unclear images.
+* **Readable errors.** Model and provider failures return a 502 with a message that says what to fix, instead of an unhandled server error.
 
 ## Limitations
 
-- Identification covers the categories in the schema and the ETID classes. Unusual devices may fall into `other`.
-- Damage detection depends on image quality and what is visible. It is not a substitute for professional inspection.
-- Guardrail matching is keyword-based, so unusual phrasing may slip past it. Treat all battery and wiring warnings seriously regardless.
-- The facility list is a small, manually checked seed set covering a few cities in Maharashtra and Pune. Coverage elsewhere in India is not yet included, and accepted items are not yet listed. Always confirm details with the facility before visiting.
-- The impact ledger lives in browser `localStorage`, so it is per-device and cleared with site data.
-- The local model must accept image input. A text-only model will fail on scan.
+* Identification covers the categories in the schema and the ETID classes. Unusual devices may fall into `other`.
+* Damage detection depends on image quality and what is visible. It is not a substitute for professional inspection.
+* Guardrail matching is keyword-based, so unusual phrasing may slip past it. Treat all battery and wiring warnings seriously regardless.
+* The facility list is a small, manually checked seed set covering a few cities in Maharashtra and Pune. Coverage elsewhere in India is not yet included, and accepted items are not yet listed. Always confirm details with the facility before visiting.
+* The impact ledger lives in browser `localStorage`, so it is per-device and cleared with site data.
+* The local model must accept image input. A text-only model will fail on scan.
 
 ## Roadmap
 
-- Automatic fallback between providers (Ollama first, then the hosted API)
-- Filling in accepted items and public-access status for each verified facility
-- Wider facility coverage across India
-- Completing the ETID evaluation and filling in the results table above
+* Automatic fallback between providers (Ollama first, then the hosted API)
+* Filling in accepted items and public-access status for each verified facility
+* Wider facility coverage across India
+* Completing the ETID evaluation and filling in the results table above
 
 ## Contributing
 
@@ -416,7 +494,7 @@ Contributions are welcome.
 
 ## Acknowledgements
 
-- [Google Gemma 4](https://ai.google.dev/gemma) for the multimodal model
-- [Ollama](https://ollama.com) for local inference
-- E-Tadweer Image Dataset (ETID) for evaluation data
-- Facility information sourced from the public pages cited in `backend/app/facilities.json`
+* [Google Gemma 4](https://ai.google.dev/gemma) for the multimodal model
+* [Ollama](https://ollama.com) for local inference
+* E-Tadweer Image Dataset (ETID) for evaluation data
+* Facility information sourced from the public pages cited in `backend/app/facilities.json`

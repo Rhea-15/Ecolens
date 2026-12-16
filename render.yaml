@@ -1,0 +1,30 @@
+databases:
+  - name: ecolens-db
+    databaseName: ecolens
+    user: ecolens
+    plan: free
+
+services:
+  - type: web
+    name: ecolens-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ecolens-db
+          property: connectionString
+      - key: GEMMA_PROVIDER
+        value: gemini_api
+      - key: GEMMA_API_KEY
+        sync: false
+      - key: GEMMA_API_MODEL
+        value: gemma-4-26b-a4b-it
+      - key: CORS_ORIGINS
+        sync: false
+      - key: MAX_UPLOAD_MB
+        value: "10"

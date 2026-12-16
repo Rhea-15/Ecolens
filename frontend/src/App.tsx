@@ -5,7 +5,7 @@ import {
   LocateFixed, Map, MapPin, PackageCheck, Recycle, RotateCcw, ScanLine, Search,
   ShieldCheck, Smartphone, Sparkles, Trash2, Upload, Wrench, X,
 } from "lucide-react"
-import { checkHealth, scanImage, searchFacilities } from "./lib/api"
+import { checkHealth, fetchImpact, logImpact, resetImpact, scanImage, searchFacilities } from "./lib/api"
 import type { Facility, ScanResult } from "./lib/types"
 
 type Page = "overview" | "scanner" | "repair" | "finder" | "impact"
@@ -15,7 +15,7 @@ type Activity = {
   item: string
   action: string
   date: string
-  status: "Demo" | "Confirmed"
+  status: "Incomplete" | "Confirmed"
 }
 
 const STORAGE_KEY = "ecolens-activities"
@@ -86,7 +86,7 @@ function Overview({ navigate, activities, aiReady }: {
         <div className="hero-content">
           <p className="eyebrow">YOUR E-WASTE ASSISTANT</p>
           <span className={`ai-badge ${aiReady ? "ready" : "offline"}`}>
-            <span className="pulse-dot" /> {aiReady ? "AI-Ready · Gemma 4" : "AI offline"}
+            <span className="pulse-dot" /> {aiReady ? "AI-Ready " : "AI offline"}
           </span>
           <h2>Give your old electronics a second life.</h2>
           <p>Upload a photo to identify an item and discover what you can do with it.</p>
@@ -170,7 +170,7 @@ function Overview({ navigate, activities, aiReady }: {
                 <div className="activity-icon">
                   {item.action === "Scanned" ? <ScanLine size={17} />
                     : item.action.includes("Repair") ? <Wrench size={17} />
-                    : <Recycle size={17} />}
+                      : <Recycle size={17} />}
                 </div>
                 <div>
                   <strong>{item.item}</strong>
@@ -200,7 +200,7 @@ function Overview({ navigate, activities, aiReady }: {
 
 function Scanner({ navigate, logScan }: {
   navigate: (p: Page) => void
-  logScan: (r: ScanResult) => void
+  logScan: (r: ScanResult, scanId?: number) => void
 }) {
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
@@ -227,7 +227,7 @@ function Scanner({ navigate, logScan }: {
       const res = await scanImage(file)
       setResult(res.result)
       setProvider(`${res.provider} · ${res.model}`)
-      logScan(res.result)
+      logScan(res.result, res.scan_id)
       setState("result")
     } catch (e) {
       setError(e instanceof Error ? e.message : "Scan failed")
@@ -260,7 +260,7 @@ function Scanner({ navigate, logScan }: {
                     <div>
                       <ScanLine size={25} />
                       <strong>Identifying your item…</strong>
-                      <small>Gemma 4 is reviewing visible features</small>
+                      <small>Reviewing visible features</small>
                     </div>
                   </div>
                 )}
@@ -318,7 +318,7 @@ function Scanner({ navigate, logScan }: {
             <div className="analyze-bar">
               <div>
                 <strong>{state === "error" ? "Analysis failed" : "Image ready"}</strong>
-                <span>{state === "error" ? error : "Continue to run Gemma 4 analysis."}</span>
+                <span>{state === "error" ? error : "Continue to run analysis."}</span>
               </div>
               <Button onClick={analyze}><Sparkles size={17} /> Analyse item</Button>
             </div>
@@ -410,12 +410,18 @@ function RepairAdvisor({ logAction, navigate, scanned }: {
   const itemName = scanned?.item_name ?? "No item selected"
   const unsafe = scanned?.condition === "unsafe"
   const cards: { title: ActionType; icon: typeof Wrench; copy: string; bullets: string[]; button: string }[] = [
-    { title: "Reused", icon: PackageCheck, copy: "Best when the item works reliably and has no visible damage.",
-      bullets: ["Keep as a labelled spare", "Pass on with a compatible device"], button: "Mark as reused" },
-    { title: "Repaired", icon: Wrench, copy: "Consider a professional check if the item needs repair but is not unsafe.",
-      bullets: ["Inspect the outer casing", "Avoid temporary tape repairs"], button: "Mark as repaired" },
-    { title: "Recycled", icon: Recycle, copy: "Choose specialist recycling when the item is damaged, unsafe or no longer useful.",
-      bullets: ["Bundle loose cables", "Use a verified collection point"], button: "Log recycling handover" },
+    {
+      title: "Reused", icon: PackageCheck, copy: "Best when the item works reliably and has no visible damage.",
+      bullets: ["Keep as a labelled spare", "Pass on with a compatible device"], button: "Mark as reused"
+    },
+    {
+      title: "Repaired", icon: Wrench, copy: "Consider a professional check if the item needs repair but is not unsafe.",
+      bullets: ["Inspect the outer casing", "Avoid temporary tape repairs"], button: "Mark as repaired"
+    },
+    {
+      title: "Recycled", icon: Recycle, copy: "Choose specialist recycling when the item is damaged, unsafe or no longer useful.",
+      bullets: ["Bundle loose cables", "Use a verified collection point"], button: "Log recycling handover"
+    },
   ]
   return (
     <div className="repair-page aligned-page">
@@ -498,19 +504,48 @@ const ACCESS_LABEL: Record<Facility["consumer_access"], string> = {
   brand_customers_only: "Listed for specific brand customers",
 }
 
+async function reverseGeocodeLocation(lat: number, lon: number): Promise<string> {
+  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+    lat
+  )}&lon=${encodeURIComponent(lon)}`
+  const res = await fetch(url, {
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw new Error("Could not resolve your location name")
+  const data = await res.json()
+  const addr = data?.address ?? {}
+  return (
+    addr.city ||
+    addr.town ||
+    addr.suburb ||
+    addr.neighbourhood ||
+    addr.state_district ||
+    addr.county ||
+    addr.state ||
+    ""
+  )
+}
+
 function Finder() {
   const [query, setQuery] = useState("")
   const [category, setCategory] = useState("All items")
   const [results, setResults] = useState<Facility[]>([])
   const [loading, setLoading] = useState(false)
+  const [locating, setLocating] = useState(false)
+  const [detectedArea, setDetectedArea] = useState("")
+  const [coords, setCoords] = useState<{ lat: number; lon: number } | undefined>(undefined)
   const [searched, setSearched] = useState(false)
   const [error, setError] = useState("")
 
-  const runSearch = async () => {
+  const runSearchWithLocation = async (
+    locValue: string,
+    catValue: string,
+    locCoords?: { lat: number; lon: number }
+  ) => {
     setLoading(true)
     setError("")
     try {
-      setResults(await searchFacilities(query, category))
+      setResults(await searchFacilities(locValue, catValue, locCoords))
       setSearched(true)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Search failed")
@@ -519,7 +554,51 @@ function Finder() {
     }
   }
 
-  useEffect(() => { runSearch() }, [])
+  const runSearch = async () => {
+    await runSearchWithLocation(query, category, coords)
+  }
+
+  const useNearbyLocation = () => {
+    if (!navigator.geolocation) {
+      setError("Geolocation is not supported by your browser. Enter a city or area manually.")
+      return
+    }
+    setLocating(true)
+    setError("")
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const nextCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude }
+          const area = await reverseGeocodeLocation(nextCoords.lat, nextCoords.lon)
+          if (!area) {
+            setError("Location detected, but city/area name was unavailable. Try typing your city.")
+            return
+          }
+          setCoords(nextCoords)
+          setDetectedArea(area)
+          setQuery(area)
+          await runSearchWithLocation(area, category, nextCoords)
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "Failed to detect nearby location")
+        } finally {
+          setLocating(false)
+        }
+      },
+      (geoErr) => {
+        setLocating(false)
+        if (geoErr.code === geoErr.PERMISSION_DENIED) {
+          setError("Location permission denied. Enter a city, suburb, or state manually.")
+        } else {
+          setError("Unable to fetch your current location. Enter a city or area manually.")
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
+  }
+
+  useEffect(() => {
+    runSearchWithLocation("", "All items")
+  }, [])
 
   return (
     <div className="finder-page aligned-page">
@@ -529,20 +608,33 @@ function Finder() {
       />
       <section className="search-panel">
         <label>
-          <span>Location, city or state</span>
+          <span>Location, suburb, city or state</span>
           <div className="input-wrap">
             <MapPin size={17} />
             <input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Try “Mumbai”, “Pune” or “Maharashtra”"
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setCoords(undefined)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") runSearch()
+              }}
+              placeholder="Try “Mumbai”, “Andheri”, “Navi Mumbai” or “Pune”"
             />
           </div>
         </label>
         <label>
           <span>Item category</span>
           <div className="select-wrap">
-            <select value={category} onChange={(e) => setCategory(e.target.value)}>
+            <select
+              value={category}
+              onChange={(e) => {
+                const nextCategory = e.target.value
+                setCategory(nextCategory)
+                runSearchWithLocation(query, nextCategory, coords)
+              }}
+            >
               <option>All items</option>
               <option>Phones</option>
               <option>Cables</option>
@@ -553,10 +645,20 @@ function Finder() {
             <ChevronDown size={16} />
           </div>
         </label>
-        <Button onClick={runSearch} disabled={loading}>
-          <Search size={17} /> {loading ? "Searching…" : "Search locations"}
-        </Button>
+        <div className="button-row">
+          <Button type="button" variant="secondary" onClick={useNearbyLocation} disabled={locating || loading}>
+            <LocateFixed size={17} /> {locating ? "Detecting…" : "Use my location"}
+          </Button>
+          <Button type="button" onClick={runSearch} disabled={loading || locating}>
+            <Search size={17} /> {loading ? "Searching…" : "Search locations"}
+          </Button>
+        </div>
       </section>
+      {detectedArea && (
+        <p className="verified-date">
+          Detected nearby area: <strong>{detectedArea}</strong>
+        </p>
+      )}
       <section className="finder-layout">
         <div className="facility-list">
           <div className="results-count">
@@ -572,7 +674,10 @@ function Finder() {
               </div>
               <h2>{facility.name}</h2>
               <p className="address">{facility.address}</p>
-              <p className="verified-date">{facility.city}, {facility.state}</p>
+              <p className="verified-date">
+                {facility.city}, {facility.state}
+                {facility.distance_km !== undefined ? ` • ~${facility.distance_km.toFixed(1)} km away` : ""}
+              </p>
               <div className="tags">
                 {facility.accepts.length
                   ? facility.accepts.map((item) => <span key={item}>{item}</span>)
@@ -727,6 +832,7 @@ export default function App() {
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(activities)) }, [activities])
   useEffect(() => {
     checkHealth().then((h) => setAiReady(h.ai_status === "ready")).catch(() => setAiReady(false))
+    fetchImpact().then(setActivities).catch(() => {})
   }, [])
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" })
@@ -737,22 +843,33 @@ export default function App() {
     setToast(msg)
     window.setTimeout(() => setToast(""), 3500)
   }
-  const logScan = (r: ScanResult) => {
+  const logScan = (r: ScanResult, scanId?: number) => {
     setLastScan(r)
+    const date = todayLabel()
+    const tempId = Date.now()
     setActivities((items) => [
-      { id: Date.now(), item: r.item_name, action: "Scanned", date: todayLabel(), status: "Demo" },
+      { id: tempId, item: r.item_name, action: "Scanned", date, status: "Incomplete" },
       ...items,
     ])
+    logImpact({ item: r.item_name, action: "Scanned", date, status: "Incomplete", scan_id: scanId })
+      .then((saved) => setActivities((items) => items.map((i) => (i.id === tempId ? saved : i))))
+      .catch(() => {})
   }
   const logAction = (action: ActionType, item: string) => {
+    const date = todayLabel()
+    const tempId = Date.now()
     setActivities((items) => [
-      { id: Date.now(), item, action, date: todayLabel(), status: "Confirmed" },
+      { id: tempId, item, action, date, status: "Confirmed" },
       ...items,
     ])
     showToast(`Action recorded — marked as ${action.toLowerCase()}.`)
+    logImpact({ item, action, date, status: "Confirmed" })
+      .then((saved) => setActivities((items) => items.map((i) => (i.id === tempId ? saved : i))))
+      .catch(() => {})
   }
   const reset = () => {
     setActivities([])
+    resetImpact().catch(() => {})
     showToast("Activity has been reset.")
   }
 

@@ -41,13 +41,28 @@ class ScanResponse(BaseModel):
     result: ScanResult
     provider: str
     model: str
+    scan_id: Optional[int] = None
 
 
 class FacilityQuery(BaseModel):
     location: str = ""
     category: str = "All items"
+    lat: Optional[float] = None
+    lon: Optional[float] = None
 
 
 class ActionLog(BaseModel):
     item: str
-    action: Literal["Reused", "Repaired", "Recycled"]
+    action: Literal["Scanned", "Reused", "Repaired", "Recycled"]
+    date: str = ""
+    status: Literal["Incomplete", "Confirmed"] = "Confirmed"
+    scan_id: Optional[int] = None
+
+
+class ActivityOut(BaseModel):
+    id: int
+    item: str
+    action: str
+    date: str
+    status: Literal["Incomplete", "Confirmed"]
+    scan_id: Optional[int] = None
