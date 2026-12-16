@@ -153,9 +153,7 @@ flowchart LR
 │   └── package.json
 ├── docker-compose.yml          # Self-hosted frontend + backend stack
 ├── render.yaml                 # Render Blueprint for FastAPI backend
-├── .gitignore                  # Ignores backend/.env, backend/data/, virtualenvs
-├── vite.config.ts
-└── .mise.toml                  # Node 22, pnpm
+└── .gitignore                  # Ignores backend/.env, backend/data/, virtualenvs
 ```
 
 ## Getting started
@@ -163,7 +161,7 @@ flowchart LR
 ### Prerequisites
 
 * Python 3.10+
-* Node.js 22 and pnpm (`.mise.toml` pins the versions)
+* Node.js 22 and npm or pnpm
 * **One** of: [Ollama](https://ollama.com) installed locally, **or** a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
 
 ### 1. Clone
