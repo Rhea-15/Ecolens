@@ -63,14 +63,15 @@ Gemma 4 powers the **AI Scanner**, where it acts as a vision-language model that
 4. The raw reply is parsed defensively (code fences and stray prose are stripped) and validated with Pydantic.
 5. A deterministic [guardrail layer](#safety-guardrails) post-processes the result before it reaches the user.
 
-One function, `run_gemma_vision`, supports two providers. You choose one with `GEMMA_PROVIDER`:
+One function, `run_gemma_vision`, automatically resizes images larger than `1024px` (preserving EXIF orientation) to save tokens and latency, and supports three providers via `GEMMA_PROVIDER`:
 
 | Provider | `GEMMA_PROVIDER` | Default model | Notes |
 | --- | --- | --- | --- |
 | Local (Ollama) | `ollama` | `gemma4:e2b` | Runs on your machine; images never leave your device |
-| Hosted (Gemini API) | `gemini_api` | `gemma-4-26b-a4b-it` | Requires an API key; images are sent to Google |
+| Hosted (Gemini API) | `gemini_api` | `gemma-4-26b-a4b-it` | Requires `GEMMA_API_KEY`; retries `503`/`429` and falls back to `gemma-4-31b-it`, `gemini-2.5-flash`, Groq (if `GROQ_API_KEY` is set), or local Ollama |
+| Hosted (Groq) | `groq` | `meta-llama/llama-4-scout-17b-16e-instruct` | Requires `GROQ_API_KEY`; also used as an automatic fallback for `gemini_api` |
 
-The backend uses one provider at a time and does **not** switch automatically when one fails. To change providers, edit `GEMMA_PROVIDER` in `backend/.env` and restart the server.
+To switch the primary provider, edit `GEMMA_PROVIDER` in `backend/.env` and restart the server.
 
 Gemma 4 is deliberately **not** used for disposal facility lookup or safety decisions. Those need to be verifiable and predictable, so they are rule-based.
 
@@ -80,13 +81,15 @@ Gemma 4 is deliberately **not** used for disposal facility lookup or safety deci
 flowchart LR
     U[User] --> F["React + Vite frontend (Vercel / Nginx)"]
     F -- "POST /api/scan (image)" --> B["FastAPI backend (Render / Docker)"]
-    B --> V[Validate type and size]
+    B --> V[Validate type, size & resize <= 1024px]
     V --> P[Build prompt + ETID label hints]
     P --> G{GEMMA_PROVIDER}
     G -- ollama --> O[Local Gemma 4 via Ollama]
-    G -- gemini_api --> H[Hosted Gemma 4 via Gemini API]
+    G -- gemini_api --> H["Gemini API (with retry & Groq/Ollama fallback)"]
+    G -- groq --> GQ[Groq Vision API]
     O --> J[Extract JSON]
     H --> J
+    GQ --> J
     J --> S[Pydantic validation]
     S --> R[Safety guardrails]
     R --> DB[(PostgreSQL / SQLite: scanned_devices & activities)]
@@ -151,9 +154,10 @@ flowchart LR
 │   ├── vercel.json             # Vercel Vite build & SPA rewrites
 │   ├── index.html
 │   └── package.json
-├── docker-compose.yml          # Self-hosted frontend + backend stack
-├── render.yaml                 # Render Blueprint for FastAPI backend
-└── .gitignore                  # Ignores backend/.env, backend/data/, virtualenvs
+├── docker-compose.yml          # Self-hosted frontend + backend + Postgres stack
+├── render.yaml                 # Render Blueprint for FastAPI + PostgreSQL
+├── vercel.json                 # Root Vercel config for Git-triggered builds
+└── .gitignore                  # Ignores backend/.env, backend/ecolens.db, virtualenvs
 ```
 
 ## Getting started
@@ -269,11 +273,12 @@ docker compose down
    * Create a new **Blueprint** in Render pointing to this repository (`rootDir: backend`). It provisions both the `ecolens-api` web service and the `ecolens-db` PostgreSQL database (wiring `DATABASE_URL` automatically).
    * Set the secret environment variables in the Render dashboard:
      * `GEMMA_API_KEY`: your Google AI Studio API key (`GEMMA_PROVIDER=gemini_api` is preconfigured)
-     * `CORS_ORIGINS`: your deployed Vercel origin (e.g. `https://your-app.vercel.app`)
+     * `GROQ_API_KEY` *(optional)*: Groq API key for automatic fallback on Gemini `503`/`429`/`403` errors
+     * `CORS_ORIGINS`: your deployed Vercel origin (e.g. `https://ecolens-iota.vercel.app`)
    * Verify `https://<your-render-service>.onrender.com/api/health` returns `"status": "ok"`.
 
-2. **Frontend on Vercel** (`frontend/vercel.json`):
-   * Import the repository in Vercel with **Root Directory** set to `frontend`.
+2. **Frontend on Vercel** (`vercel.json` / `frontend/vercel.json`):
+   * Import the repository in Vercel (root `vercel.json` builds `frontend/` automatically for Git-triggered deploys; `frontend/vercel.json` supports CLI deploys from `frontend/`).
    * Add `VITE_API_BASE_URL=https://<your-render-service>.onrender.com` in **Project Settings → Environment Variables**.
    * Deploy and verify **AI Scanner** and **Disposal Finder** on your Vercel URL.
 
@@ -283,11 +288,13 @@ All backend settings are environment variables, read from `backend/.env`. The fi
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `GEMMA_PROVIDER` | `ollama` | `ollama` or `gemini_api`. Only one is used at a time |
+| `GEMMA_PROVIDER` | `ollama` | `ollama`, `gemini_api`, or `groq` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
 | `OLLAMA_MODEL` | `gemma4:e2b` | Ollama model name, exactly as shown by `ollama list` |
 | `GEMMA_API_KEY` | *(empty)* | Required when `GEMMA_PROVIDER=gemini_api`. Keep it only in `.env` |
-| `GEMMA_API_MODEL` | `gemma-4-26b-a4b-it` | Hosted model name |
+| `GEMMA_API_MODEL` | `gemma-4-26b-a4b-it` | Hosted Gemini/Gemma model name |
+| `GROQ_API_KEY` | *(empty)* | Optional Groq key (primary when `GEMMA_PROVIDER=groq`, or automatic fallback for `gemini_api`) |
+| `GROQ_MODEL` | `meta-llama/llama-4-scout-17b-16e-instruct` | Groq vision model name |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:5174` | Comma-separated allowed origins |
 | `MAX_UPLOAD_MB` | `10` | Maximum upload size |
 | `DATABASE_URL` | `sqlite:///./ecolens.db` | SQLAlchemy connection string (`postgresql+psycopg://...` in Docker/Render) |
