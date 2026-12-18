@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     ollama_model: str = "gemma4:e2b"
     gemma_api_key: str = ""
     gemma_api_model: str = "gemma-4-26b-a4b-it"
+    groq_api_key: str = ""
+    groq_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"
     cors_origins: str = "http://localhost:5173,http://localhost:5174"
     max_upload_mb: int = 10
     database_url: str = "sqlite:///./ecolens.db"
