@@ -45,13 +45,13 @@ EcoLens helps people decide what to do with old electronics. Snap a photo, and a
 
 ## Screenshots
 
-| AI Scanner & Safety Guardrail | Reuse & Repair Guidance |
+| AI Scanner | Reuse & Repair Guidance |
 | :---: | :---: |
 | <img src="frontend/src/assets/scanner%20output.png" alt="AI Scanner result flagging visible damage and triggering safety warnings" width="420" /> | <img src="frontend/src/assets/repair-reuse-recycle.png" alt="Reuse and Repair screen showing deterministic safety override" width="420" /> |
 | **Disposal Finder (India)** | **My Impact Ledger** |
 | <img src="frontend/src/assets/location.png" alt="Verified e-waste collection points and recyclers in India" width="420" /> | <img src="frontend/src/assets/impact%20stats.png" alt="Local impact ledger, goal tracker, and action history" width="420" /> |
-| **Overview** | **AI Scanner Upload** |
-| <img src="frontend/src/assets/pg1.png" alt="EcoLens Overview dashboard" width="420" /> | <img src="frontend/src/assets/ai%20scanner.png" alt="AI Scanner upload screen" width="420" /> |
+| **Overview** |
+| <img src="frontend/src/assets/pg1.png" alt="EcoLens Overview dashboard" width="420" /> | 
 
 ## How Gemma 4 is used
 
